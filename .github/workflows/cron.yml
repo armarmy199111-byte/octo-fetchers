@@ -1,0 +1,43 @@
+name: Fetch fuel ticks (cron)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Run pipeline
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          HEALTH_PATH: ${{ secrets.HEALTH_PATH }}
+          EVERY_MIN: ${{ secrets.EVERY_MIN }}
+          CENTERS: ${{ secrets.CENTERS }}
+          FUEL_TYPES: ${{ secrets.FUEL_TYPES }}
+          RADIUS_KM: ${{ secrets.RADIUS_KM }}
+
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_SCHEMA: ${{ secrets.SUPABASE_SCHEMA }}
+          SUPABASE_TABLE_TICKS: ${{ secrets.SUPABASE_TABLE_TICKS }}
+        run: |
+          npm run run:once
+          npm run build:bars
+          npm run build:features48h
+          npm run sync:supabase

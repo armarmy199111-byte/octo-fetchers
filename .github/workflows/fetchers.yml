@@ -1,0 +1,38 @@
+name: fetchers
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/10 * * * *"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      API_BASE: ${{ secrets.API_BASE }}
+      EVERY_MIN: "10"
+      CENTERS: ${{ secrets.CENTERS }}
+      FUEL_TYPES: ${{ secrets.FUEL_TYPES }}
+      RADIUS_KM: ${{ secrets.RADIUS_KM }}
+
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      SUPABASE_TABLE: ${{ secrets.SUPABASE_TABLE }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install
+        run: npm ci
+
+      - name: Run pipeline
+        run: npm run run:once
+
+      - name: Sync to Supabase
+        run: npm run sync:supabase
