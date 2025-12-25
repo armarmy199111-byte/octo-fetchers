@@ -1,0 +1,17 @@
+{
+  "name": "octo-fetchers",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "run:once": "node runOnce.js",
+    "collect:loop": "node collectLoop.js",
+    "build:bars": "node buildBars.js",
+    "features:48h": "node buildFeatures48h.js",
+    "sync:supabase": "node syncSupabase.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.89.0",
+    "dotenv": "^16.4.5"
+  }
+}
