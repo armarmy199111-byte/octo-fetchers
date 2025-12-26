@@ -1,48 +1,95 @@
-// fetchers/tankerkoenigFetcher.js
+// tankerkoenigFetcher.js
+import crypto from "node:crypto";
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function uuid() {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return "id_" + Math.random().toString(16).slice(2) + "_" + Date.now().toString(16);
+  }
 }
 
-/**
- * Fetch prices for a single stationId from Tankerkoenig (detail endpoint).
- * Returns rows ready for insertFuelPrices().
- *
- * Required env:
- *  - TANKERKOENIG_API_KEY
- *
- * Input:
- *  - stationId (string)
- */
-async function fetchPricesFromTankerkoenig(stationId) {
-  const apiKey = process.env.TANKERKOENIG_API_KEY;
-  if (!apiKey) throw new Error("Missing env TANKERKOENIG_API_KEY");
-  if (!stationId) throw new Error("Missing stationId");
+function nowIso() {
+  return new Date().toISOString();
+}
 
-  // jitter 10–40s (per their recommendation to avoid peaks)
-  const delay = (Math.floor(Math.random() * 31) + 10) * 1000;
-  await sleep(delay);
+function n(x) {
+  const v = Number(x);
+  return Number.isFinite(v) ? v : null;
+}
 
-  const url =
-    `https://creativecommons.tankerkoenig.de/json/detail.php` +
-    `?id=${encodeURIComponent(stationId)}` +
-    `&apikey=${encodeURIComponent(apiKey)}`;
+const DEFAULT_CENTERS = {
+  Magdeburg: { lat: 52.1205, lng: 11.6276 }
+};
 
-  const res = await fetch(url);
-  const json = await res.json();
+function getCenterLatLng(name) {
+  const hit = DEFAULT_CENTERS[name];
+  if (hit) return hit;
+  return DEFAULT_CENTERS.Magdeburg;
+}
 
-  if (!json.ok) {
-    throw new Error(`Tankerkoenig API error: ${JSON.stringify(json)}`);
+async function fetchJson(url, timeoutMs = 15000) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { "accept": "application/json" } });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) throw new Error(`HTTP ${res.status}`);
+    return data;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+function tankerType(fuelType) {
+  const ft = String(fuelType || "").toLowerCase();
+  if (ft === "diesel") return "diesel";
+  if (ft === "e5") return "e5";
+  if (ft === "e10") return "e10";
+  return "diesel";
+}
+
+export async function fetchPricesForAll({ apiKey, centers, fuelTypes, radiusKm }) {
+  const out = [];
+  const at = nowIso();
+
+  for (const c of centers) {
+    const centerName = c.name;
+    const { lat, lng } = c.lat && c.lng ? { lat: c.lat, lng: c.lng } : getCenterLatLng(centerName);
+
+    for (const ft of fuelTypes) {
+      const type = tankerType(ft);
+      const u = new URL("https://creativecommons.tankerkoenig.de/json/list.php");
+      u.searchParams.set("lat", String(lat));
+      u.searchParams.set("lng", String(lng));
+      u.searchParams.set("rad", String(radiusKm));
+      u.searchParams.set("sort", "dist");
+      u.searchParams.set("type", type);
+      u.searchParams.set("apikey", apiKey);
+
+      const data = await fetchJson(u.toString(), 20000);
+
+      const stations = Array.isArray(data?.stations) ? data.stations : [];
+      for (const s of stations) {
+        const price =
+          type === "diesel" ? n(s.diesel) :
+          type === "e5" ? n(s.e5) :
+          type === "e10" ? n(s.e10) : null;
+
+        out.push({
+          at,
+          centerName,
+          centerLat: lat,
+          centerLng: lng,
+          fuelType: String(ft).toUpperCase(),
+          stationId: String(s.id || uuid()),
+          stationName: String(s.name || "Station"),
+          distanceKm: n(s.dist),
+          price
+        });
+      }
+    }
   }
 
-  const prices = json.station?.prices || {};
-  const rows = [];
-
-  if (prices.diesel != null) rows.push({ station_external_id: stationId, fuel_type: "diesel", price: prices.diesel, currency: "EUR" });
-  if (prices.e5 != null) rows.push({ station_external_id: stationId, fuel_type: "e5", price: prices.e5, currency: "EUR" });
-  if (prices.e10 != null) rows.push({ station_external_id: stationId, fuel_type: "e10", price: prices.e10, currency: "EUR" });
-
-  return rows;
+  return out;
 }
-
-module.exports = { fetchPricesFromTankerkoenig };

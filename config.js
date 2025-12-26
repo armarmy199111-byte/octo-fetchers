@@ -1,47 +1,75 @@
-import "dotenv/config";
+// config.js
+import fs from "node:fs";
 
-export const CONFIG = {
-  API_BASE: process.env.API_BASE || "http://127.0.0.1:3005",
-  HEALTH_PATH: process.env.HEALTH_PATH || "/api/prices?lat=52.1205&lng=11.6276&radiusKm=1&fuelType=DIESEL",
+function env(name, fallback = "") {
+  const v = process.env[name];
+  return (v ?? fallback).toString().trim();
+}
 
+function envNum(name, fallback) {
+  const v = Number(env(name, ""));
+  return Number.isFinite(v) ? v : fallback;
+}
 
-  // how often to run in loop mode (minutes)
-  LOOP_EVERY_MIN: Number(process.env.LOOP_EVERY_MIN || "5"),
+export function loadConfig() {
+  const CENTERS = env("CENTERS", "Magdeburg");
+  const FUEL_TYPES = env("FUEL_TYPES", "DIESEL,E5,E10");
+  const RADIUS_KM = envNum("RADIUS_KM", 5);
+  const EVERY_MIN = envNum("EVERY_MIN", 5);
 
-  // query defaults
-  RADIUS_KM: Number(process.env.RADIUS_KM || "5"),
-  FUEL_TYPES: (process.env.FUEL_TYPES || "DIESEL,E5,E10")
-    .split(",")
+  const TANKERKOENIG_API_KEY = env("TANKERKOENIG_API_KEY", "");
+  const SUPABASE_URL = env("SUPABASE_URL", "");
+  const SUPABASE_SERVICE_ROLE_KEY = env("SUPABASE_SERVICE_ROLE_KEY", "");
+  const SUPABASE_SCHEMA = env("SUPABASE_SCHEMA", "public");
+  const SUPABASE_TABLE_TICKS = env("SUPABASE_TABLE_TICKS", "ticks");
+
+  const centers = CENTERS.split(",")
     .map((s) => s.trim())
-    .filter(Boolean),
+    .filter(Boolean)
+    .map((name) => ({ name }));
 
-  // Where to fetch around (default: Magdeburg center-ish)
-  CENTERS: parseCenters(process.env.CENTERS) || [
-    { name: "Magdeburg", lat: 52.1205, lng: 11.6276 }
-  ],
+  const fuelTypes = FUEL_TYPES.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 
-  // output
-  OUT_DIR: process.env.OUT_DIR || "./out",
-  OUT_FILE: process.env.OUT_FILE || "prices.jsonl",
+  return {
+    EVERY_MIN,
+    RADIUS_KM,
+    centers,
+    fuelTypes,
+    TANKERKOENIG_API_KEY,
+    SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY,
+    SUPABASE_SCHEMA,
+    SUPABASE_TABLE_TICKS
+  };
+}
 
-  // timeouts
-  FETCH_TIMEOUT_MS: Number(process.env.FETCH_TIMEOUT_MS || "12000")
-};
+export function assertConfig(cfg) {
+  const missing = [];
+  if (!cfg.TANKERKOENIG_API_KEY) missing.push("TANKERKOENIG_API_KEY");
+  if (!cfg.SUPABASE_URL) missing.push("SUPABASE_URL");
+  if (!cfg.SUPABASE_SERVICE_ROLE_KEY) missing.push("SUPABASE_SERVICE_ROLE_KEY");
+  if (!cfg.SUPABASE_SCHEMA) missing.push("SUPABASE_SCHEMA");
+  if (!cfg.SUPABASE_TABLE_TICKS) missing.push("SUPABASE_TABLE_TICKS");
 
-function parseCenters(v) {
-  if (!v) return null;
-  // format:
-  // CENTERS=Magdeburg:52.1205:11.6276|Berlin:52.52:13.405
-  const parts = v.split("|").map((x) => x.trim()).filter(Boolean);
-  if (!parts.length) return null;
+  if (!cfg.centers?.length) missing.push("CENTERS");
+  if (!cfg.fuelTypes?.length) missing.push("FUEL_TYPES");
+  if (!Number.isFinite(cfg.RADIUS_KM) || cfg.RADIUS_KM <= 0) missing.push("RADIUS_KM");
 
-  const centers = [];
-  for (const p of parts) {
-    const [name, latS, lngS] = p.split(":");
-    const lat = Number(latS);
-    const lng = Number(lngS);
-    if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-    centers.push({ name, lat, lng });
+  if (missing.length) {
+    throw new Error("Missing/invalid env: " + missing.join(", "));
   }
-  return centers.length ? centers : null;
+}
+
+export function loadCentersLatLng() {
+  const mapPath = new URL("./outpaths.json", import.meta.url);
+  if (!fs.existsSync(mapPath)) return {};
+
+  try {
+    const j = JSON.parse(fs.readFileSync(mapPath, "utf8"));
+    return j?.centersLatLng || {};
+  } catch {
+    return {};
+  }
 }

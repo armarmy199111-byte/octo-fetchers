@@ -1,33 +1,34 @@
+// syncSupabase.js
 import fs from "node:fs";
-import path from "node:path";
 import readline from "node:readline";
 import { createClient } from "@supabase/supabase-js";
 
-function env(name, required = true) {
-  const v = process.env[name];
-  if (required && (!v || !String(v).trim())) throw new Error(`Missing env: ${name}`);
-  return v;
+function chunk(arr, size) {
+  const out = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
 }
 
-function toInt(x, def) {
-  const n = Number.parseInt(String(x), 10);
-  return Number.isFinite(n) ? n : def;
-}
+export async function syncSupabase({
+  supabaseUrl,
+  serviceRoleKey,
+  schema = "public",
+  tableTicks = "ticks",
+  ticksPath = "out/ticks.jsonl",
+  batchSize = 1000
+}) {
+  if (!supabaseUrl || !serviceRoleKey) throw new Error("Missing Supabase credentials");
 
-async function fileExists(p) {
-  try {
-    await fs.promises.access(p, fs.constants.F_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
+  if (!fs.existsSync(ticksPath)) throw new Error("ticks.jsonl not found: " + ticksPath);
 
-async function readTicksJsonl(ticksPath, limit) {
-  const items = [];
+  const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false }
+  });
+
+  const rows = [];
   const rl = readline.createInterface({
     input: fs.createReadStream(ticksPath, { encoding: "utf8" }),
-    crlfDelay: Infinity,
+    crlfDelay: Infinity
   });
 
   for await (const line of rl) {
@@ -40,64 +41,40 @@ async function readTicksJsonl(ticksPath, limit) {
       continue;
     }
     if (obj?.type !== "tick") continue;
-    items.push(obj);
-    if (items.length >= limit) break;
+
+    rows.push({
+      v: obj.v ?? 1,
+      type: "tick",
+      runId: obj.runId ?? null,
+      at: obj.at ?? null,
+      centerName: obj.centerName ?? null,
+      centerLat: obj.centerLat ?? null,
+      centerLng: obj.centerLng ?? null,
+      fuelType: obj.fuelType ?? null,
+      radiusKm: obj.radiusKm ?? null,
+      stationId: obj.stationId ?? null,
+      stationName: obj.stationName ?? null,
+      distanceKm: obj.distanceKm ?? null,
+      price: obj.price ?? null,
+      source: obj.source ?? null,
+      collector: obj.collector ?? null
+    });
   }
 
-  return items;
-}
-
-function normalizeTick(t) {
-  return {
-    v: t.v ?? 1,
-    type: "tick",
-    runId: t.runId ?? null,
-    at: t.at ?? null,
-    centerName: t.centerName ?? null,
-    centerLat: t.centerLat ?? null,
-    centerLng: t.centerLng ?? null,
-    fuelType: t.fuelType ?? null,
-    radiusKm: t.radiusKm ?? null,
-    stationId: t.stationId ?? null,
-    stationName: t.stationName ?? null,
-    distanceKm: t.distanceKm ?? null,
-    price: t.price ?? null,
-    source: t.source ?? null,
-    collector: t.collector ?? null,
-  };
-}
-
-async function main() {
-  const SUPABASE_URL = env("SUPABASE_URL");
-  const SUPABASE_SERVICE_ROLE_KEY = env("SUPABASE_SERVICE_ROLE_KEY");
-  const SUPABASE_TABLE = env("SUPABASE_TABLE");
-
-  const LIMIT = toInt(process.env.SYNC_LIMIT || "500", 500);
-
-  const ticksPath = path.resolve(process.cwd(), "out", "ticks.jsonl");
-  if (!(await fileExists(ticksPath))) {
-    throw new Error(`ticks.jsonl not found: ${ticksPath}`);
+  if (!rows.length) {
+    console.log("SUPABASE_SYNC: no rows");
+    return { ok: true, inserted: 0 };
   }
 
-  const client = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { persistSession: false },
-  });
+  let inserted = 0;
 
-  const raw = await readTicksJsonl(ticksPath, LIMIT);
-  if (!raw.length) {
-    console.log("SYNC_OK count=0");
-    return;
+  const batches = chunk(rows, batchSize);
+  for (const b of batches) {
+    const { error } = await supabase.schema(schema).from(tableTicks).insert(b, { returning: "minimal" });
+    if (error) throw error;
+    inserted += b.length;
   }
 
-  const rows = raw.map(normalizeTick);
-
-  const { error } = await client.from(SUPABASE_TABLE).insert(rows);
-  if (error) throw error;
-
-  console.log(`SYNC_OK inserted=${rows.length} table=${SUPABASE_TABLE}`);
+  console.log("SUPABASE_SYNC_OK inserted=" + inserted);
+  return { ok: true, inserted };
 }
-
-main().catch((e) => {
-  console.error("SYNC_FAIL", e?.message || e);
-  process.exit(1);
-});
